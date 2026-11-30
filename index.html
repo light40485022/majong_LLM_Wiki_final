@@ -1,0 +1,978 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>段位賽中的最佳牌效率：Graph 決策模型 | 日麻 LLM Wiki 專題簡報</title>
+  <style>
+    :root {
+      --bg-main: #0a0f16;
+      --bg-surface: #121a24;
+      --bg-card: #1a2533;
+      --bg-card-hover: #223246;
+      --border-color: #27374d;
+      --border-highlight: #3b82f6;
+      --primary: #38bdf8;
+      --primary-hover: #0ea5e9;
+      --accent-gold: #f59e0b;
+      --accent-red: #ef4444;
+      --accent-green: #10b981;
+      --accent-purple: #a855f7;
+      --text-main: #f8fafc;
+      --text-muted: #94a3b8;
+      --tile-bg: #fffdf5;
+      --tile-shadow: #c5b597;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      background-color: var(--bg-main);
+      color: var(--text-main);
+      overflow: hidden;
+      height: 100vh;
+      width: 100vw;
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* Top Navigation Bar */
+    header {
+      height: 60px;
+      background-color: rgba(18, 26, 36, 0.95);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border-color);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 24px;
+      z-index: 50;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      font-weight: 700;
+      font-size: 15px;
+      letter-spacing: 0.5px;
+    }
+
+    .brand-badge {
+      background: linear-gradient(135deg, #0284c7, #38bdf8);
+      color: #03111e;
+      font-size: 11px;
+      font-weight: 900;
+      padding: 3px 8px;
+      border-radius: 4px;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+    }
+
+    .node-indicator {
+      font-family: monospace;
+      font-size: 11px;
+      color: var(--accent-gold);
+      background: rgba(245, 158, 11, 0.12);
+      border: 1px solid rgba(245, 158, 11, 0.28);
+      padding: 3px 10px;
+      border-radius: 999px;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .nav-controls {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+
+    .slide-counter {
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--text-main);
+      font-variant-numeric: tabular-nums;
+      background: var(--bg-card);
+      padding: 5px 14px;
+      border-radius: 999px;
+      border: 1px solid var(--border-color);
+    }
+
+    .btn {
+      background: var(--bg-card);
+      border: 1px solid var(--border-color);
+      color: var(--text-main);
+      padding: 7px 15px;
+      border-radius: 8px;
+      cursor: pointer;
+      font-size: 13px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    .btn:hover {
+      background: var(--bg-card-hover);
+      border-color: var(--primary);
+      transform: translateY(-1px);
+    }
+
+    .btn-primary {
+      background: var(--primary);
+      color: #03111e;
+      border-color: var(--primary);
+    }
+
+    .btn-primary:hover {
+      background: var(--primary-hover);
+      box-shadow: 0 0 12px rgba(56, 189, 248, 0.35);
+    }
+
+    /* Main Viewport */
+    main {
+      flex: 1;
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      overflow: hidden;
+    }
+
+    .slide {
+      position: absolute;
+      top: 20px;
+      bottom: 20px;
+      left: 24px;
+      right: 24px;
+      max-width: 1240px;
+      margin: auto;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-color);
+      border-radius: 18px;
+      padding: 40px 48px;
+      display: flex;
+      flex-direction: column;
+      opacity: 0;
+      pointer-events: none;
+      transform: translateY(18px) scale(0.985);
+      transition: opacity 0.3s ease, transform 0.35s cubic-bezier(0.16, 1, 0.3, 1);
+      box-shadow: 0 24px 48px rgba(0, 0, 0, 0.55);
+      overflow-y: auto;
+    }
+
+    .slide.active {
+      opacity: 1;
+      pointer-events: auto;
+      transform: translateY(0) scale(1);
+    }
+
+    /* Header in Slide */
+    .slide-meta {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 12px;
+    }
+
+    .slide-tag {
+      font-size: 12px;
+      font-weight: 800;
+      letter-spacing: 1.2px;
+      color: var(--primary);
+      text-transform: uppercase;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .slide-title {
+      font-size: 28px;
+      font-weight: 800;
+      color: #ffffff;
+      line-height: 1.25;
+      margin-bottom: 20px;
+    }
+
+    /* Grid Layouts */
+    .two-cols {
+      display: grid;
+      grid-template-columns: 1.25fr 0.75fr;
+      gap: 32px;
+      align-items: center;
+      flex: 1;
+    }
+
+    .two-cols-equal {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 24px;
+    }
+
+    .three-cards {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 20px;
+    }
+
+    /* Card Component */
+    .card {
+      background: var(--bg-card);
+      border: 1px solid var(--border-color);
+      border-radius: 14px;
+      padding: 20px 22px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      transition: border-color 0.2s;
+    }
+
+    .card.highlight {
+      border-color: rgba(56, 189, 248, 0.7);
+      background: linear-gradient(180deg, rgba(56, 189, 248, 0.06), var(--bg-card));
+    }
+
+    .card.gold {
+      border-color: rgba(245, 158, 11, 0.7);
+      background: linear-gradient(180deg, rgba(245, 158, 11, 0.06), var(--bg-card));
+    }
+
+    .card.danger {
+      border-color: rgba(239, 68, 68, 0.7);
+      background: linear-gradient(180deg, rgba(239, 68, 68, 0.06), var(--bg-card));
+    }
+
+    .card.success {
+      border-color: rgba(16, 185, 129, 0.7);
+      background: linear-gradient(180deg, rgba(16, 185, 129, 0.06), var(--bg-card));
+    }
+
+    .card-title {
+      font-size: 16px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .card-text {
+      font-size: 13.5px;
+      color: var(--text-muted);
+      line-height: 1.65;
+    }
+
+    .card-text strong {
+      color: #ffffff;
+    }
+
+    /* Mahjong Hand & Tile Components */
+    .mj-hand-container {
+      background: #070b10;
+      border: 1px solid #1e2b3c;
+      border-radius: 12px;
+      padding: 14px 18px;
+      margin: 12px 0 16px 0;
+    }
+
+    .mj-hand-label {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--text-muted);
+      margin-bottom: 8px;
+      display: flex;
+      justify-content: space-between;
+    }
+
+    .mj-hand {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+    }
+
+    .block-group {
+      display: inline-flex;
+      gap: 4px;
+      padding: 4px;
+      background: rgba(255, 255, 255, 0.03);
+      border-radius: 8px;
+      border: 1px dashed rgba(255, 255, 255, 0.1);
+      position: relative;
+    }
+
+    .block-group::after {
+      content: attr(data-block);
+      position: absolute;
+      bottom: -16px;
+      left: 50%;
+      transform: translateX(-50%);
+      font-size: 9px;
+      font-weight: 700;
+      color: var(--primary);
+      white-space: nowrap;
+    }
+
+    .mj-tile {
+      display: inline-flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      width: 38px;
+      height: 54px;
+      background: var(--tile-bg);
+      border-radius: 5px;
+      box-shadow: 0 3px 0 var(--tile-shadow), 0 4px 6px rgba(0,0,0,0.6);
+      position: relative;
+      user-select: none;
+      transition: transform 0.15s ease;
+    }
+
+    .mj-tile:hover {
+      transform: translateY(-4px);
+    }
+
+    .mj-tile.cut {
+      opacity: 0.45;
+      filter: grayscale(0.7);
+      border: 1px dashed var(--accent-red);
+    }
+
+    .mj-tile.target {
+      border: 2px solid var(--accent-gold);
+      transform: translateY(-6px);
+      box-shadow: 0 4px 0 #b45309, 0 8px 12px rgba(245, 158, 11, 0.45);
+    }
+
+    .mj-tile.shield {
+      border: 2px solid var(--accent-green);
+      box-shadow: 0 3px 0 #047857, 0 6px 10px rgba(16, 185, 129, 0.35);
+    }
+
+    .mj-num {
+      font-size: 17px;
+      font-weight: 900;
+      line-height: 1;
+    }
+
+    .mj-suit {
+      font-size: 10px;
+      font-weight: 800;
+      letter-spacing: -0.5px;
+    }
+
+    /* MPSZ Color Themes */
+    .suit-m .mj-num, .suit-m .mj-suit { color: #dc2626; } /* 萬子 (赤) */
+    .suit-p .mj-num, .suit-p .mj-suit { color: #2563eb; } /* 筒子 (青) */
+    .suit-s .mj-num, .suit-s .mj-suit { color: #059669; } /* 索子 (綠) */
+    .suit-z .mj-num, .suit-z .mj-suit { color: #7c3aed; } /* 字牌 (紫) */
+    
+    .suit-aka {
+      background: #fff1f2;
+      box-shadow: 0 3px 0 #fda4af, 0 5px 6px rgba(225, 29, 72, 0.4);
+    }
+    .suit-aka .mj-num, .suit-aka .mj-suit {
+      color: #e11d48;
+      text-shadow: 0 0 5px rgba(225, 29, 72, 0.4);
+    }
+
+    /* Meme Box Component */
+    .meme-box {
+      background: var(--bg-card);
+      border: 1px solid var(--border-color);
+      border-radius: 16px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      gap: 12px;
+      position: relative;
+    }
+
+    .meme-img {
+      max-height: 220px;
+      max-width: 100%;
+      object-fit: contain;
+      border-radius: 10px;
+      box-shadow: 0 8px 16px rgba(0,0,0,0.3);
+    }
+
+    .meme-caption {
+      font-size: 13px;
+      color: var(--accent-gold);
+      font-weight: 600;
+      background: rgba(245, 158, 11, 0.1);
+      padding: 5px 12px;
+      border-radius: 999px;
+      border: 1px solid rgba(245, 158, 11, 0.25);
+    }
+
+    /* Bottom Control Bar */
+    footer {
+      height: 48px;
+      border-top: 1px solid var(--border-color);
+      background: var(--bg-surface);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 24px;
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    .kbd {
+      display: inline-block;
+      background: #070d14;
+      border: 1px solid #334155;
+      border-radius: 4px;
+      padding: 1px 6px;
+      font-size: 11px;
+      font-family: monospace;
+      color: #cbd5e1;
+    }
+
+    /* Overview Modal Drawer */
+    #overview-modal {
+      position: fixed;
+      inset: 0;
+      background: rgba(5, 10, 16, 0.88);
+      backdrop-filter: blur(10px);
+      z-index: 100;
+      display: none;
+      padding: 40px;
+      overflow-y: auto;
+    }
+
+    #overview-modal.open {
+      display: block;
+    }
+
+    .grid-container {
+      max-width: 1140px;
+      margin: auto;
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+      gap: 20px;
+      padding-top: 24px;
+    }
+
+    .thumb-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border-color);
+      border-radius: 12px;
+      padding: 18px;
+      cursor: pointer;
+      transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    .thumb-card:hover {
+      border-color: var(--primary);
+      transform: translateY(-3px);
+      box-shadow: 0 10px 20px rgba(0,0,0,0.3);
+    }
+
+    .thumb-node {
+      font-family: monospace;
+      font-size: 11px;
+      color: var(--accent-gold);
+      margin-bottom: 6px;
+    }
+
+    .thumb-title {
+      font-size: 14.5px;
+      font-weight: 700;
+      color: #fff;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Top Header Navigation -->
+  <header>
+    <div class="brand">
+      <span class="brand-badge">Graph Presentation</span>
+      <span>段位賽中的最佳牌效率</span>
+      <span class="node-indicator" id="header-node">Node 01: [ROOT]</span>
+    </div>
+    <div class="nav-controls">
+      <div class="slide-counter" id="slide-num">01 / 08</div>
+      <button class="btn" id="btn-overview">📑 決策樹全覽</button>
+      <button class="btn" id="btn-prev">◀ 上一節點</button>
+      <button class="btn btn-primary" id="btn-next">下一節點 ▶</button>
+    </div>
+  </header>
+
+  <!-- Slide Viewport -->
+  <main>
+
+    <!-- Node 1: 封面 · 全局視野 -->
+    <section class="slide active" data-index="1" data-node="Node 01: [ROOT_OVERVIEW]">
+      <div class="slide-meta">
+        <div class="slide-tag">日麻 LLM Wiki · Graph 決策專題</div>
+        <div class="node-indicator">狀態：初始化進入決策樹</div>
+      </div>
+      <div class="two-cols">
+        <div>
+          <h1 class="slide-title" style="font-size: 38px;">段位賽中的<br><span style="color: var(--primary);">最佳牌效率 (Graph Model)</span></h1>
+          <p style="font-size: 16px; color: var(--text-muted); line-height: 1.7; margin-bottom: 24px;">
+            麻將不是單向算數題，而是充滿狀態跳轉的<strong>有向決策圖（DAG）</strong>。<br>
+            破除「一人麻將」盲目追求進張數的迷思，構建包含【拓撲診斷】、【剪枝演算法】、【環境權重】與【中斷保護】的現代數位勝率模型。
+          </p>
+          <div style="display: flex; gap: 12px; flex-wrap: wrap;">
+            <div class="card" style="padding: 10px 16px; border-color: var(--primary);">
+              <strong style="color: var(--primary);">🎯 拓撲分流</strong>
+              <span class="card-text" style="font-size: 12px;">5 區塊 vs 6 區塊 vs 4 區塊判定</span>
+            </div>
+            <div class="card" style="padding: 10px 16px; border-color: var(--accent-gold);">
+              <strong style="color: var(--accent-gold);">⚖️ 局況權重</strong>
+              <span class="card-text" style="font-size: 12px;">東場打點 vs 南場保位係數</span>
+            </div>
+            <div class="card" style="padding: 10px 16px; border-color: var(--accent-green);">
+              <strong style="color: var(--accent-green);">🛡️ 中斷處理</strong>
+              <span class="card-text" style="font-size: 12px;">遭遇立直時的無痛切換棄和</span>
+            </div>
+          </div>
+        </div>
+        <div class="meme-box">
+          <img src="assets/cat-pondering-cat.png" alt="思考貓" class="meme-img">
+          <div class="meme-caption">🐱 起手 14 張，你的大腦如何遍歷出最佳勝率路徑？</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Node 2: 狀態識別 · 五區塊劃分與拓撲 -->
+    <section class="slide" data-index="2" data-node="Node 02: [STATE_CLASSIFIER]">
+      <div class="slide-meta">
+        <div class="slide-tag">Step 1 · 狀態識別 (Classifier)</div>
+        <div class="node-indicator">Graph 節點：手牌拓撲結構分析</div>
+      </div>
+      <h2 class="slide-title">手牌拓撲診斷：五區塊理論 (5-Block Theory)</h2>
+      
+      <div class="mj-hand-container">
+        <div class="mj-hand-label">
+          <span>典型手牌拆解範例（共 14 張）</span>
+          <span style="color: var(--primary);">判定：5 區塊成型 ＋ 2 張冗餘牌</span>
+        </div>
+        <div class="mj-hand">
+          <div class="block-group" data-block="區塊 1 (順子)">
+            <div class="mj-tile suit-m"><span class="mj-num">1</span><span class="mj-suit">萬</span></div>
+            <div class="mj-tile suit-m"><span class="mj-num">2</span><span class="mj-suit">萬</span></div>
+            <div class="mj-tile suit-m"><span class="mj-num">3</span><span class="mj-suit">萬</span></div>
+          </div>
+          <div class="block-group" data-block="區塊 2 (好形搭)">
+            <div class="mj-tile suit-p"><span class="mj-num">4</span><span class="mj-suit">筒</span></div>
+            <div class="mj-tile suit-p suit-aka"><span class="mj-num">0</span><span class="mj-suit">赤</span></div>
+          </div>
+          <div class="block-group" data-block="區塊 3 (好形搭)">
+            <div class="mj-tile suit-s"><span class="mj-num">7</span><span class="mj-suit">索</span></div>
+            <div class="mj-tile suit-s"><span class="mj-num">8</span><span class="mj-suit">索</span></div>
+          </div>
+          <div class="block-group" data-block="區塊 4 (愚形搭)">
+            <div class="mj-tile suit-m"><span class="mj-num">2</span><span class="mj-suit">萬</span></div>
+            <div class="mj-tile suit-m"><span class="mj-num">4</span><span class="mj-suit">萬</span></div>
+          </div>
+          <div class="block-group" data-block="區塊 5 (雀頭)">
+            <div class="mj-tile suit-s"><span class="mj-num">9</span><span class="mj-suit">索</span></div>
+            <div class="mj-tile suit-s"><span class="mj-num">9</span><span class="mj-suit">索</span></div>
+          </div>
+          <div style="width: 12px;"></div>
+          <div class="mj-tile suit-p cut"><span class="mj-num">8</span><span class="mj-suit">筒</span></div>
+          <div class="mj-tile suit-z target"><span class="mj-num">東</span><span class="mj-suit">字</span></div>
+        </div>
+      </div>
+
+      <div class="three-cards" style="margin-top: 10px;">
+        <div class="card highlight">
+          <div class="card-title" style="color: var(--primary);">分支 A · 五區塊已定</div>
+          <div class="card-text">
+            手牌剛好擁有 5 組面子/搭子。<br>
+            <strong>轉移邏輯</strong>：區塊已飽和！果斷切除孤立牌，迅速將手牌單張轉為<strong>安全現物</strong>。
+          </div>
+        </div>
+        <div class="card danger">
+          <div class="card-title" style="color: var(--accent-red);">分支 B · 六區塊過剩</div>
+          <div class="card-text">
+            手牌擁有 6 組以上搭子。<br>
+            <strong>轉移邏輯</strong>：搭子嚴重臃腫！觸發<strong>【剪枝演算法】</strong>，及早拆解最弱搭子。
+          </div>
+        </div>
+        <div class="card gold">
+          <div class="card-title" style="color: var(--accent-gold);">分支 C · 四區塊不足</div>
+          <div class="card-text">
+            手牌僅 4 組搭子，欠缺 1 區塊。<br>
+            <strong>轉移邏輯</strong>：觸發<strong>【浮牌權重計算】</strong>，依靠張率保留中張生成第 5 區塊。
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Node 3: 分支剪枝 · 六區塊過剩演算法 -->
+    <section class="slide" data-index="3" data-node="Node 03: [BRANCH_PRUNING]">
+      <div class="slide-meta">
+        <div class="slide-tag">Step 2A · 剪枝機制 (Pruning)</div>
+        <div class="node-indicator">Graph 節點：六區塊溢出剪枝運算</div>
+      </div>
+      <h2 class="slide-title">六區塊過剩時的剪枝演算法</h2>
+      <div class="two-cols">
+        <div style="display: flex; flex-direction: column; gap: 16px;">
+          <div class="card danger">
+            <div class="card-title" style="color: var(--accent-red);">❌ 致命迷思：六搭全保留</div>
+            <div class="card-text">
+              「搭子越多，進張面越廣不是嗎？」<br>
+              <strong>真相</strong>：6 搭會造成進張重複，且手牌塞滿數牌，<strong>毫無空間儲存安牌</strong>。中盤（第 8 巡）一旦遭先制立直，直接無牌可打被迫放銃！
+            </div>
+          </div>
+          <div class="card highlight">
+            <div class="card-title" style="color: var(--primary);">✂️ 搭子剪枝優先級階梯</div>
+            <div class="card-text">
+              <strong>剪除順序</strong>：邊張搭（12, 89） ➔ 愚形嵌張（24, 35） ➔ 兩面好形。<br>
+              <strong>段位賽奧義</strong>：在第 3~5 巡早巡主動拆除愚形搭，將手牌騰出 2 格空間換入 Rank 3~4 字牌安牌！
+            </div>
+          </div>
+        </div>
+        <div class="meme-box">
+          <img src="assets/images.jpg" alt="驚訝貓" class="meme-img">
+          <div class="meme-caption">🐱 「什麼？6 個搭子竟然要主動砍掉一整組？！」</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Node 4: 分支擴張 · 浮牌權重階梯 -->
+    <section class="slide" data-index="4" data-node="Node 04: [BRANCH_EXPANSION]">
+      <div class="slide-meta">
+        <div class="slide-tag">Step 2B · 靠張擴張 (Expansion)</div>
+        <div class="node-indicator">Graph 節點：四區塊不足權重賦值</div>
+      </div>
+      <h2 class="slide-title">四區塊不足時的浮牌價值階梯</h2>
+      <div class="two-cols">
+        <div style="display: flex; flex-direction: column; gap: 10px;">
+          <div class="card" style="padding: 10px 16px; border-left: 5px solid #64748b;">
+            <div style="display:flex; justify-content:space-between;"><strong style="color: #cbd5e1;">Rank 1 · 客風字牌 (權重: 0)</strong><span style="font-size:11px; color:var(--accent-red);">第 1~2 巡即切</span></div>
+            <span class="card-text" style="font-size: 12.5px;">無法成順，僅 3 張靠張面，無役種，價值最低。</span>
+          </div>
+          <div class="card" style="padding: 10px 16px; border-left: 5px solid #3b82f6;">
+            <div style="display:flex; justify-content:space-between;"><strong style="color: #93c5fd;">Rank 2 · 役牌/自風 (權重: 2)</strong><span style="font-size:11px; color:#93c5fd;">鳴牌加速 / 安牌退路</span></div>
+            <span class="card-text" style="font-size: 12.5px;">碰出即可活化速度，打不出去亦是優良防守安牌。</span>
+          </div>
+          <div class="card" style="padding: 10px 16px; border-left: 5px solid #eab308;">
+            <div style="display:flex; justify-content:space-between;"><strong style="color: #fde047;">Rank 3 · 么九數牌 1, 9 (權重: 3)</strong><span style="font-size:11px; color:#fde047;">僅邊嵌進張</span></div>
+            <span class="card-text" style="font-size: 12.5px;">僅能靠 2, 3 成愚形，且無法參與斷么九。</span>
+          </div>
+          <div class="card" style="padding: 10px 16px; border-left: 5px solid #10b981;">
+            <div style="display:flex; justify-content:space-between;"><strong style="color: #6ee7b7;">Rank 4 · 二八數牌 2, 8 (權重: 5)</strong><span style="font-size:11px; color:#6ee7b7;">靠 3 成兩面</span></div>
+            <span class="card-text" style="font-size: 12.5px;">能接受 1, 2, 3, 4 四種進張，好形擴張性優於么九。</span>
+          </div>
+          <div class="card" style="padding: 10px 16px; border-left: 5px solid #ef4444;">
+            <div style="display:flex; justify-content:space-between;"><strong style="color: #fca5a5;">Rank 5 · 中張 3~7 (權重: 10 ＋ 赤寶加成)</strong><span style="font-size:11px; color:#fca5a5;">靠張之王</span></div>
+            <span class="card-text" style="font-size: 12.5px;">周圍 5 種牌進張皆成面子！<strong>3 與 7 能吸附赤寶牌 (0m, 0p, 0s)</strong>，打點加成顯著！</span>
+          </div>
+        </div>
+        <div class="meme-box">
+          <img src="assets/cat-meme-hehehe.png" alt="得意的貓" class="meme-img">
+          <div class="meme-caption">🐱 留中張 3p 摸入赤 0p 組成滿貫搭子的我 (Hehehe)</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Node 5: 動態權重 · 東場 vs 南場相變 -->
+    <section class="slide" data-index="5" data-node="Node 05: [DYNAMIC_WEIGHTS]">
+      <div class="slide-meta">
+        <div class="slide-tag">Step 3 · 環境變數 (Phase Shift)</div>
+        <div class="node-indicator">Graph 節點：東南場局況權重調節器</div>
+      </div>
+      <h2 class="slide-title">東場 vs 南場：動態權重調節矩陣</h2>
+      
+      <div class="two-cols-equal">
+        <div class="card gold">
+          <div class="card-title" style="color: var(--accent-gold); font-size: 18px;">☀️ 東場（東 1 ~ 東 4）：打點與先制導向</div>
+          <div class="card-text">
+            <strong>權重分佈</strong>：打點權重 50% ｜ 速度權重 30% ｜ 防守權重 20%<br><br>
+            • <strong>核心目標</strong>：建立 35,000 點以上領先優勢，構建南場防四緩衝區。<br>
+            • <strong>牌效指引</strong>：不急於鳴 1000 點廉價牌破壞門清；盡可能透過赤寶牌立直搏取<strong>滿貫（8000點）</strong>。<br>
+            • <strong>防守底線</strong>：子家落後時可適度對日，但絕不無腦送分。
+          </div>
+        </div>
+
+        <div class="card highlight">
+          <div class="card-title" style="color: var(--primary); font-size: 18px;">🌙 南場（南 1 ~ 南 4）：順位收束與避四導向</div>
+          <div class="card-text">
+            <strong>權重分佈</strong>：防守權重 50% ｜ 速度權重 40% ｜ 打點權重 10%<br><br>
+            • <strong>一位/二位</strong>：重在「快速過莊」與「零放銃」，多打默聽與廉價食斷。<br>
+            • <strong>三位策略</strong>：確保與四位點差拉開至 <strong>8,000 點以上（防直擊）</strong>。<br>
+            • <strong>All Last 算式</strong>：精算自摸滿貫縮差（子家-莊家 12,000點差）與直擊雙倍縮差效應。
+          </div>
+        </div>
+      </div>
+
+      <div class="card" style="margin-top: 16px; border-color: var(--accent-green);">
+        <div class="card-title" style="color: var(--accent-green); font-size: 14.5px;">💡 動態牌效公式總結</div>
+        <div class="card-text">
+          最佳決策得分 = <strong>W(速度) × 好形進張面</strong> ＋ <strong>W(打點) × 期待番數</strong> ＋ <strong>W(防守) × 手中現物存量</strong>。<br>
+          永遠不要用東一局的打法去打南三局！
+        </div>
+      </div>
+    </section>
+
+    <!-- Node 6: 中斷事件 · 對手立直狀態轉移 -->
+    <section class="slide" data-index="6" data-node="Node 06: [INTERRUPT_HANDLER]">
+      <div class="slide-meta">
+        <div class="slide-tag">Step 4 · 中斷處理 (Interrupt)</div>
+        <div class="node-indicator">Graph 節點：遭遇立直時的狀態轉移機</div>
+      </div>
+      <h2 class="slide-title">非同步中斷事件：遭遇先制立直時的狀態跳轉</h2>
+      <div class="two-cols">
+        <div style="display: flex; flex-direction: column; gap: 14px;">
+          <div class="card success">
+            <div class="card-title" style="color: var(--accent-green);">狀態 A · 自身已聽牌 ＋ 好形滿貫</div>
+            <div class="card-text">
+              <strong>跳轉路徑 ➔ 【追擊立直】</strong><br>
+              收益期望值完全覆蓋風險，兩面滿貫毫不猶豫跟進立直。
+            </div>
+          </div>
+          <div class="card gold">
+            <div class="card-title" style="color: var(--accent-gold);">狀態 B · 自身已聽牌 ＋ 低打點/有役</div>
+            <div class="card-text">
+              <strong>跳轉路徑 ➔ 【默聽伺機撤退】</strong><br>
+              不立直保持隱蔽和了率；一旦摸入超危險生牌中張，隨時打現物棄和。
+            </div>
+          </div>
+          <div class="card danger">
+            <div class="card-title" style="color: var(--accent-red);">狀態 C · 自身一向聽或以下（一向聽地獄！）</div>
+            <div class="card-text">
+              <strong>跳轉路徑 ➔ 【100% 完全防守 (ベタオリ)】</strong><br>
+              一向聽推進放銃率高達 25%，和了率不足 15%。手牌再漂亮也必須<strong>立即棄和</strong>，嚴格依據安全度階梯清空手牌！
+            </div>
+          </div>
+        </div>
+        <div class="meme-box">
+          <img src="assets/37ed39472abbacd3f2dd37784f2f7673.jpg" alt="茫然貓" class="meme-img">
+          <div class="meme-caption">🐱 對家第 6 巡立直，手握 1000 點愚形一向聽的我一臉無辜</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Node 7: 實戰遍歷 · 經典何切案例 -->
+    <section class="slide" data-index="7" data-node="Node 07: [TRACE_WALK]">
+      <div class="slide-meta">
+        <div class="slide-tag">Step 5 · 決策遍歷 (Simulation)</div>
+        <div class="node-indicator">Graph 節點：南場實戰何切路徑走查</div>
+      </div>
+      <h2 class="slide-title">經典何切：一人牌效 vs Graph 決策路徑</h2>
+      
+      <div class="mj-hand-container">
+        <div class="mj-hand-label">
+          <span>情境：南二局 1 本場，三位（領先四位 5000 點），第 7 巡，摸入 <strong style="color:var(--primary);">2p</strong></span>
+          <span style="color: var(--accent-gold);">完全一向聽（4 兩面搭 ＋ 1 雀頭）</span>
+        </div>
+        <div class="mj-hand">
+          <div class="block-group" data-block="區塊 1 (兩面)">
+            <div class="mj-tile suit-m"><span class="mj-num">2</span><span class="mj-suit">萬</span></div>
+            <div class="mj-tile suit-m"><span class="mj-num">3</span><span class="mj-suit">萬</span></div>
+          </div>
+          <div class="block-group" data-block="區塊 2 (兩面)">
+            <div class="mj-tile suit-m"><span class="mj-num">6</span><span class="mj-suit">萬</span></div>
+            <div class="mj-tile suit-m"><span class="mj-num">7</span><span class="mj-suit">萬</span></div>
+          </div>
+          <div class="block-group" data-block="區塊 3 (赤兩面)">
+            <div class="mj-tile suit-p"><span class="mj-num">4</span><span class="mj-suit">筒</span></div>
+            <div class="mj-tile suit-p suit-aka"><span class="mj-num">0</span><span class="mj-suit">赤</span></div>
+          </div>
+          <div class="block-group" data-block="區塊 4 (兩面)">
+            <div class="mj-tile suit-s"><span class="mj-num">7</span><span class="mj-suit">索</span></div>
+            <div class="mj-tile suit-s"><span class="mj-num">8</span><span class="mj-suit">索</span></div>
+          </div>
+          <div class="block-group" data-block="區塊 5 (雀頭)">
+            <div class="mj-tile suit-s"><span class="mj-num">9</span><span class="mj-suit">索</span></div>
+            <div class="mj-tile suit-s"><span class="mj-num">9</span><span class="mj-suit">索</span></div>
+          </div>
+          <div style="width: 8px;"></div>
+          <div class="mj-tile suit-p target"><span class="mj-num">2</span><span class="mj-suit">筒</span></div>
+          <div class="mj-tile suit-z shield"><span class="mj-num">北</span><span class="mj-suit">字</span></div>
+        </div>
+      </div>
+
+      <div class="two-cols-equal" style="margin-top: 10px;">
+        <div class="card danger">
+          <div class="card-title" style="color: var(--accent-red);">❌ 一人麻將路徑：打字牌「北」</div>
+          <div class="card-text">
+            <strong>錯誤思考</strong>：留著 2p 摸 3p 可以多一組兩面！<br>
+            <strong>崩潰實況</strong>：五區塊早以 16 張兩面好形飽和！打掉已現 2 張的「北」，下巡對手立直自己手無安牌，摸切放銃滿貫直接吃四！
+          </div>
+          <div style="text-align: center; margin-top: 6px;">
+            <img src="assets/35243d69820ef6f84f7ad372e6b430e4.jpg" style="height: 90px; border-radius: 8px;" alt="哭泣貓">
+          </div>
+        </div>
+
+        <div class="card success">
+          <div class="card-title" style="color: var(--accent-green);">✅ Graph 正解路徑：摸打「2p」！</div>
+          <div class="card-text">
+            <strong>動態邏輯</strong>：五區塊已定型，單張 2p 是毫無意義的危險中張！果斷摸切 2p，留下準現物「北」！<br>
+            <strong>後續效益</strong>：進張自摸先制立直，被立直手握現成字牌安全撤退，優雅避四！
+          </div>
+          <div style="text-align: center; margin-top: 6px;">
+            <img src="assets/flat,750x,075,f-pad,750x1000,f8f8f8.webp" style="height: 90px; border-radius: 8px;" alt="Pop Cat">
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Node 8: 終局收斂 · 期望值與避四昇段哲學 -->
+    <section class="slide" data-index="8" data-node="Node 08: [TERMINAL_SINK]">
+      <div class="slide-meta">
+        <div class="slide-tag">Step 6 · 終局收斂 (Terminal Sink)</div>
+        <div class="node-indicator">Graph 節點：段位 PT 期望值閉環</div>
+      </div>
+      <h2 class="slide-title">段位牌效率四大終極定律</h2>
+      <div class="two-cols">
+        <div style="display: flex; flex-direction: column; gap: 12px;">
+          <div class="card" style="padding: 12px 18px; border-left: 4px solid var(--primary);">
+            <strong style="color: var(--primary);">1. 五區塊鐵律（架構大於一切）</strong>
+            <span class="card-text" style="font-size: 13px;">4 面子 1 雀頭。6 區塊及早剪除愚形邊嵌張，絕不保留臃腫搭子。</span>
+          </div>
+          <div class="card" style="padding: 12px 18px; border-left: 4px solid var(--accent-gold);">
+            <strong style="color: var(--accent-gold);">2. 進張品質大於進張數量</strong>
+            <span class="card-text" style="font-size: 13px;">追求好形先制滿貫，不迷戀愚形盲目推進；兩面先制是最高級別的防禦。</span>
+          </div>
+          <div class="card" style="padding: 12px 18px; border-left: 4px solid var(--accent-green);">
+            <strong style="color: var(--accent-green);">3. 定塊必換安牌</strong>
+            <span class="card-text" style="font-size: 13px;">手牌一向聽好形定型後，中張浮牌主動換成已現字牌，隨時準備無痛撤退。</span>
+          </div>
+          <div class="card" style="padding: 12px 18px; border-left: 4px solid var(--accent-red);">
+            <strong style="color: var(--accent-red);">4. 不放銃就是勝利</strong>
+            <span class="card-text" style="font-size: 13px;">雀魂段位不吃四位是唯一真理。牌效率的終點是避四升段！</span>
+          </div>
+        </div>
+
+        <div class="meme-box">
+          <img src="assets/dataset-card.jpg" alt="禮貌貓" class="meme-img">
+          <div class="meme-caption">🐱 掌握 Graph 牌效模型，優雅避四升段，露出 Ollie 禮貌微笑</div>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- Bottom Navigation & Shortcuts -->
+  <footer>
+    <div style="display: flex; gap: 16px; align-items: center;">
+      <span>快捷鍵：<span class="kbd">←</span> / <span class="kbd">→</span> 切換節點</span>
+      <span><span class="kbd">Space</span> 前進</span>
+      <span><span class="kbd">F</span> 全螢幕</span>
+      <span><span class="kbd">O</span> 決策樹導覽</span>
+    </div>
+    <div>日麻 LLM Wiki 知識圖譜編譯產出 · 雀魂四麻決策模型</div>
+  </footer>
+
+  <!-- Overview Drawer / Modal -->
+  <div id="overview-modal">
+    <div style="display: flex; justify-content: space-between; align-items: center; max-width: 1140px; margin: auto;">
+      <div>
+        <h2 style="font-size: 24px; font-weight: 800;">📑 牌效 Graph 決策樹總覽</h2>
+        <p style="font-size: 13px; color: var(--text-muted); margin-top: 4px;">點擊任意決策節點可立即跳轉</p>
+      </div>
+      <button class="btn btn-primary" id="btn-close-overview">關閉導覽 (Esc)</button>
+    </div>
+    <div class="grid-container" id="overview-grid">
+      <!-- Generated by JS -->
+    </div>
+  </div>
+
+  <script>
+    let currentSlide = 1;
+    const slides = document.querySelectorAll('.slide');
+    const totalSlides = slides.length;
+    const slideNumDisplay = document.getElementById('slide-num');
+    const headerNodeDisplay = document.getElementById('header-node');
+    const overviewModal = document.getElementById('overview-modal');
+    const overviewGrid = document.getElementById('overview-grid');
+
+    function updateSlide(newIndex) {
+      if (newIndex < 1) newIndex = 1;
+      if (newIndex > totalSlides) newIndex = totalSlides;
+
+      currentSlide = newIndex;
+      slides.forEach(slide => {
+        const idx = parseInt(slide.getAttribute('data-index'));
+        if (idx === currentSlide) {
+          slide.classList.add('active');
+          const nodeName = slide.getAttribute('data-node') || `Node ${String(idx).padStart(2, '0')}`;
+          headerNodeDisplay.textContent = nodeName;
+        } else {
+          slide.classList.remove('active');
+        }
+      });
+
+      slideNumDisplay.textContent = `${String(currentSlide).padStart(2, '0')} / ${String(totalSlides).padStart(2, '0')}`;
+    }
+
+    // Navigation Buttons
+    document.getElementById('btn-next').addEventListener('click', () => updateSlide(currentSlide + 1));
+    document.getElementById('btn-prev').addEventListener('click', () => updateSlide(currentSlide - 1));
+
+    // Keyboard Shortcuts
+    window.addEventListener('keydown', (e) => {
+      if (overviewModal.classList.contains('open')) {
+        if (e.key === 'Escape') toggleOverview(false);
+        return;
+      }
+
+      if (e.key === 'ArrowRight' || e.key === ' ' || e.key === 'PageDown') {
+        updateSlide(currentSlide + 1);
+      } else if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
+        updateSlide(currentSlide - 1);
+      } else if (e.key === 'Home') {
+        updateSlide(1);
+      } else if (e.key === 'End') {
+        updateSlide(totalSlides);
+      } else if (e.key === 'f' || e.key === 'F') {
+        toggleFullscreen();
+      } else if (e.key === 'o' || e.key === 'O') {
+        toggleOverview(true);
+      }
+    });
+
+    function toggleFullscreen() {
+      if (!document.fullscreenElement) {
+        document.documentElement.requestFullscreen().catch(err => console.log(err));
+      } else {
+        if (document.exitFullscreen) document.exitFullscreen();
+      }
+    }
+
+    function toggleOverview(open) {
+      if (open) {
+        overviewGrid.innerHTML = '';
+        slides.forEach((slide, idx) => {
+          const title = slide.querySelector('.slide-title')?.innerText.replace(/\n/g, ' ') || `Slide ${idx + 1}`;
+          const node = slide.getAttribute('data-node') || `NODE ${idx + 1}`;
+          const card = document.createElement('div');
+          card.className = 'thumb-card';
+          card.innerHTML = `
+            <div class="thumb-node">${node}</div>
+            <div class="thumb-title">${title}</div>
+          `;
+          card.addEventListener('click', () => {
+            updateSlide(idx + 1);
+            toggleOverview(false);
+          });
+          overviewGrid.appendChild(card);
+        });
+        overviewModal.classList.add('open');
+      } else {
+        overviewModal.classList.remove('open');
+      }
+    }
+
+    document.getElementById('btn-overview').addEventListener('click', () => toggleOverview(true));
+    document.getElementById('btn-close-overview').addEventListener('click', () => toggleOverview(false));
+  </script>
+</body>
+</html>
